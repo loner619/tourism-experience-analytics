@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
-import pickle
+from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
+from sklearn.metrics.pairwise import cosine_similarity
 
 st.set_page_config(page_title="Tourism Experience Analytics", layout="wide")
 st.title("🌍 Tourism Experience Analytics & Recommendation System")
@@ -10,15 +11,22 @@ def load_data():
     return pd.read_csv("tourism_cleaned.csv")
 
 @st.cache_resource
-def load_models():
-    with open("tourism_models.pkl", "rb") as f:
-        return pickle.load(f)
+def build_models(df):
+    ml_df = df[['ContinentId', 'RegionId', 'CountryId', 'VisitYear', 'VisitMonth', 'AttractionId', 'AttractionTypeId', 'VisitMode', 'Rating']].dropna().copy()
+    
+    X_reg = ml_df[['ContinentId', 'RegionId', 'CountryId', 'VisitYear', 'VisitMonth', 'AttractionId', 'AttractionTypeId', 'VisitMode']]
+    reg_model = RandomForestRegressor(n_estimators=50, max_depth=10, random_state=42).fit(X_reg, ml_df['Rating'])
+    
+    X_clf = ml_df[['ContinentId', 'RegionId', 'CountryId', 'VisitYear', 'VisitMonth', 'AttractionId', 'AttractionTypeId', 'Rating']]
+    clf_model = RandomForestClassifier(n_estimators=50, max_depth=10, random_state=42).fit(X_clf, ml_df['VisitMode'])
+    
+    user_item = df.pivot_table(index='UserId', columns='Attraction', values='Rating').fillna(0)
+    item_sim_df = pd.DataFrame(cosine_similarity(user_item.T), index=user_item.columns, columns=user_item.columns)
+    
+    return reg_model, clf_model, item_sim_df
 
 df = load_data()
-models = load_models()
-item_sim_df = models["sim"]
-reg_model = models["reg"]
-clf_model = models["clf"]
+reg_model, clf_model, item_sim_df = build_models(df)
 
 tab1, tab2, tab3 = st.tabs(["📊 EDA Overview", "🎯 Attraction Recommender", "🤖 ML Predictions"])
 
@@ -62,11 +70,11 @@ with tab3:
     if st.button("Run Predictions"):
         c_info = country_lookup.loc[chosen_country]
         a_info = attr_lookup.loc[chosen_attr]
-
+        
         X_clf_in = [[c_info["ContinentId"], c_info["RegionId"], c_info["CountryId"], visit_year, visit_month, a_info["AttractionId"], a_info["AttractionTypeId"], 4]]
         pred_mode_id = int(clf_model.predict(X_clf_in)[0])
-
+        
         X_reg_in = [[c_info["ContinentId"], c_info["RegionId"], c_info["CountryId"], visit_year, visit_month, a_info["AttractionId"], a_info["AttractionTypeId"], pred_mode_id]]
         pred_rating = reg_model.predict(X_reg_in)[0]
-
+        
         st.success(f"**Predicted Visit Mode:** {mode_map.get(pred_mode_id, 'Couples')} | **Predicted Rating:** {pred_rating:.2f} / 5.0")
